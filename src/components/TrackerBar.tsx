@@ -121,7 +121,8 @@ export function TrackerBar() {
 
   const suggestions = useMemo(() => {
     const seen = new Set<string>();
-    const result: string[] = [];
+    const result: { description: string; project: number; activity: number }[] =
+      [];
     for (const t of entries.data ?? []) {
       const d = t.description?.trim() ?? "";
       if (!d) continue;
@@ -129,11 +130,42 @@ export function TrackerBar() {
       if (seen.has(key)) continue;
       seen.add(key);
       if (desc && !key.includes(desc.toLowerCase())) continue;
-      result.push(d);
+      // entries.data is ordered most-recent-first (order=DESC&orderBy=begin
+      // in getRecentTimesheets), so the first entry seen for a given
+      // description is also the most recent use of it.
+      result.push({ description: d, project: t.project, activity: t.activity });
       if (result.length >= 8) break;
     }
     return result;
   }, [entries.data, desc]);
+
+  // Applies a picked suggestion's description AND its project/activity, so
+  // "reuse" actually reuses the activity it was last logged under rather
+  // than whatever happens to be selected in the pickers.
+  function applySuggestion(s: {
+    description: string;
+    project: number;
+    activity: number;
+  }) {
+    setDesc(s.description);
+    setProjectId(s.project);
+    setActivityId(s.activity);
+    setSuggestOpen(false);
+    setSuggestIdx(-1);
+    if (running && active) {
+      update.mutate(
+        {
+          id: active.id,
+          patch: {
+            description: s.description,
+            project: s.project,
+            activity: s.activity,
+          },
+        },
+        { onSuccess: flashSaved },
+      );
+    }
+  }
 
   useDismiss(suggestOpen && suggestions.length > 0, [descRef, suggestRef], () =>
     setSuggestOpen(false),
@@ -390,16 +422,7 @@ export function TrackerBar() {
               }
               if (e.key === "Enter" && suggestIdx >= 0) {
                 e.preventDefault();
-                const chosen = suggestions[suggestIdx];
-                setDesc(chosen);
-                setSuggestOpen(false);
-                setSuggestIdx(-1);
-                if (running && active) {
-                  update.mutate(
-                    { id: active.id, patch: { description: chosen } },
-                    { onSuccess: flashSaved },
-                  );
-                }
+                applySuggestion(suggestions[suggestIdx]);
                 return;
               }
               if (e.key === "Escape") {
@@ -435,19 +458,11 @@ export function TrackerBar() {
             >
               {suggestions.map((s, i) => (
                 <button
-                  key={s}
+                  key={s.description}
                   type="button"
                   onMouseDown={(e) => {
                     e.preventDefault(); // prevent blur before click
-                    setDesc(s);
-                    setSuggestOpen(false);
-                    setSuggestIdx(-1);
-                    if (running && active) {
-                      update.mutate(
-                        { id: active.id, patch: { description: s } },
-                        { onSuccess: flashSaved },
-                      );
-                    }
+                    applySuggestion(s);
                   }}
                   className={`flex w-full items-center px-3 py-2 text-left text-sm transition ${
                     i === suggestIdx
@@ -455,7 +470,7 @@ export function TrackerBar() {
                       : "text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700"
                   }`}
                 >
-                  <span className="truncate">{s}</span>
+                  <span className="truncate">{s.description}</span>
                 </button>
               ))}
             </div>,
